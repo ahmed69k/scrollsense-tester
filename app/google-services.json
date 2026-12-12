@@ -1,0 +1,49 @@
+{
+  "project_info": {
+    "project_number": "425814228803",
+    "firebase_url": "https://realtime-content-detection-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "realtime-content-detection",
+    "storage_bucket": "realtime-content-detection.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:425814228803:android:fb9d147718818bbae479f6",
+        "android_client_info": {
+          "package_name": "com.example.rccosm"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBgF_C6FJ_a99rbNXn6KLyMWG6nW5nswHc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:425814228803:android:142bafb3604bb839e479f6",
+        "android_client_info": {
+          "package_name": "com.example.scrollsensetester"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBgF_C6FJ_a99rbNXn6KLyMWG6nW5nswHc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

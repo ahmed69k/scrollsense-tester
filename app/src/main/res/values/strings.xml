@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">ScrollSense Tester</string>
+    <string name="swipe_service_label">ScrollSense Tester – video detection</string>
+    <string name="swipe_service_description">Notices when you swipe to the next video during a ScrollSense Tester session, so the app can ask you how you would categorise the video you just watched. It only looks at scroll movements, not at what you type, and does nothing while no session is running.</string>
+</resources>
