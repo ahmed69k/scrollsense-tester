@@ -25,8 +25,8 @@ import kotlinx.coroutines.launch
  * update the same string in database.rules.json.
  */
 object PrivacyNotice {
-    const val VERSION = "tester-2026-12-12-v1" // keep in sync with database.rules.json
-    const val LAST_UPDATED = "12 December 2026"
+    const val VERSION = "tester-2026-12-20-v2" // keep in sync with database.rules.json
+    const val LAST_UPDATED = "20 December 2026"
 
     private const val CONTROLLER = "Ahmed Assem"
     private const val CONTACT = "ahmedassem04@gmail.com"
@@ -36,21 +36,24 @@ object PrivacyNotice {
     const val CONSENT_SUMMARY_SUFFIX =
         " and agree to take part in the ScrollSense Tester study: for every video I watch during a " +
         "session, screenshots, the on-screen text, a transcript of the audio, the classification results " +
-        "and my own rating are stored together with my random account ID (not my username) and reviewed " +
+        "and my own answers (including whether and how a video affected me) are stored together with my random account ID (not my username) and reviewed " +
         "by the researchers."
 
     val sections: List<Pair<String, String>> = listOf(
         "About this study" to
             "ScrollSense Tester checks how well the ScrollSense content classifier works. While a session " +
-            "runs, the app analyses the videos you watch in short-video apps and, every time you swipe to the " +
-            "next video, asks you which categories the previous video belonged to. Your answers are compared " +
-            "with the classifier's results to measure and improve its accuracy. Participation is voluntary.\n" +
+            "runs, the app analyses the videos you watch in short-video apps. Once every " +
+            "${TesterController.PROMPT_EVERY} videos, when you swipe on, it asks you whether that video affected " +
+            "you and how, and which categories it belonged to. Your answers are compared with the " +
+            "classifier's results to measure and improve its accuracy and to understand how content affects " +
+            "viewers. Participation is voluntary.\n" +
             "Researcher / data controller: $CONTROLLER. Contact: $CONTACT.",
 
         "What is recorded" to
             "For every video you watch during a session:\n" +
-            "• your rating: the categories you chose, an optional note, how long you took to answer, or that " +
-            "you skipped it;\n" +
+            "• for the videos you are asked about: whether the video affected you and how (in your own " +
+            "words), the categories you chose, an optional note, how long you took to answer, or that you " +
+            "skipped it;\n" +
             "• the app it was watched in, how long you watched it and its position in the session;\n" +
             "• for every 5 seconds of the video: a small, low-quality screenshot (480 pixels on the longest " +
             "side), the text read from the screen (on your phone), a transcript of the speech in the audio " +
@@ -75,8 +78,8 @@ object PrivacyNotice {
             "such as private messages, banking, health information or intimate content.",
 
         "Sensitive information" to
-            "The recorded content and your ratings may reveal sensitive information (for example about " +
-            "sexuality, health, religious or political views). It is processed only with your explicit " +
+            "The recorded content and your answers may reveal sensitive information (for example about " +
+            "your mental health or mood, sexuality, health, religious or political views). It is processed only with your explicit " +
             "consent and only for this research.",
 
         "Who can see it, where and how long" to
@@ -145,8 +148,9 @@ fun ConsentUpdateDialog(onSignOut: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     "During sessions, screenshots, on-screen text, an audio transcript and the classification " +
-                        "results of every video you watch are stored with your rating and your random account " +
-                        "ID (not your username). Please read the notice and accept to continue.",
+                        "results of every video you watch are stored with your random account ID (not your " +
+                        "username). Once every ${TesterController.PROMPT_EVERY} videos you are asked whether " +
+                        "and how the last one affected you and what kind of video it was; your answers are stored too. Please read the notice and accept to continue.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Row(verticalAlignment = Alignment.Top) {

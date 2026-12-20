@@ -212,6 +212,7 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(2.dp))
                         StatRow("Videos rated", stats.rated)
                         StatRow("Skipped by you", stats.skipped)
+                        StatRow("Recorded without asking", stats.notAsked)
                         StatRow("Too short (no popup)", stats.tooShort)
                         StatRow("False swipe detections", stats.falseSwipes)
                         StatRow("Uploaded", stats.uploaded)
@@ -227,10 +228,11 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Text(
-                    "How it works: start a session, open TikTok, Reels or Shorts and scroll as usual. Each time " +
-                        "you swipe to the next video, a popup asks what the previous one was. Pick every category " +
-                        "that fits (the best fit first). If the popup appears although you didn't change video, " +
-                        "tap \"I didn't change video\".",
+                    "How it works: start a session, open TikTok, Reels or Shorts and scroll as usual. Every " +
+                        "${TesterController.PROMPT_EVERY} videos, when you swipe on, a popup asks whether the last " +
+                        "video affected you and how, then what kind of video it was. Pick every category that fits " +
+                        "(the best fit first). If the popup appears although you didn't change video, tap " +
+                        "\"I didn't change video\".",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -28,6 +28,13 @@ object TesterController {
     /** Shorter views get no popup (stored as not rated, "too_short"). */
     const val MIN_WATCH_MS = 1_500L
 
+    /**
+     * The rating popup appears for every PROMPT_EVERY-th watched video (not for each one, so sessions can be
+     * longer without becoming tedious). The videos in between are still recorded and uploaded, without a
+     * rating (skipReason "not_asked"). Too-short views don't count.
+     */
+    const val PROMPT_EVERY = 3
+
     /** One video being recorded / waiting for its last results. */
     class VideoDraft(
         val id: String,
@@ -50,6 +57,7 @@ object TesterController {
     data class Stats(
         val rated: Int = 0,
         val skipped: Int = 0,
+        val notAsked: Int = 0,
         val tooShort: Int = 0,
         val falseSwipes: Int = 0,
         val uploaded: Int = 0,
@@ -78,6 +86,8 @@ object TesterController {
     private var sessionId = ""
     private var sessionStartMs = 0L
     private var order = 0
+    /** Watched videos since the last popup. */
+    private var videosSincePrompt = 0
 
     /** Call after screen capture was granted (the service may still be starting). */
     fun startSession(context: Context, serverUrl: String, apiKey: String) {
@@ -98,6 +108,7 @@ object TesterController {
         sessionId = UUID.randomUUID().toString()
         sessionStartMs = System.currentTimeMillis()
         order = 0
+        videosSincePrompt = 0
         _stats.value = Stats(uploaded = 0, waiting = drafts.size)
         _sessionActive.value = true
         startNewVideo()
@@ -152,6 +163,15 @@ object TesterController {
             return
         }
 
+        videosSincePrompt++
+        if (videosSincePrompt < PROMPT_EVERY) {
+            // Recorded and uploaded like any other video, just without asking.
+            endVideo(d, UserAnswer.notRated("not_asked"))
+            startNewVideo()
+            return
+        }
+        videosSincePrompt = 0
+
         popupOpen = true
         awaitingAnswer = d
         val o = overlay ?: RatingOverlay(appContext).also { overlay = it }
@@ -166,6 +186,8 @@ object TesterController {
             },
             onNotNewVideo = {
                 // False alarm: keep recording the same video (same id, the server keeps its state).
+                // It still counts as watched, so the popup comes back at the next real swipe.
+                videosSincePrompt = PROMPT_EVERY - 1
                 popupOpen = false
                 awaitingAnswer = null
                 d.endMs = 0
@@ -190,6 +212,7 @@ object TesterController {
                 !answer.skipped -> it.copy(rated = it.rated + 1)
                 answer.skipReason == "too_short" -> it.copy(tooShort = it.tooShort + 1)
                 answer.skipReason == "skipped" -> it.copy(skipped = it.skipped + 1)
+                answer.skipReason == "not_asked" -> it.copy(notAsked = it.notAsked + 1)
                 else -> it
             }
         }

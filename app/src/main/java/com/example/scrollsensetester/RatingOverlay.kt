@@ -1,18 +1,22 @@
 package com.example.scrollsensetester
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
@@ -28,8 +32,12 @@ data class UserAnswer(
     /** Time from the popup appearing to the answer. */
     val answerMs: Long,
     val skipped: Boolean = false,
-    /** Why there is no rating: "skipped" (user), "too_short", "session_ended". */
+    /** Why there is no rating: "skipped" (user), "not_asked", "too_short", "session_ended", "no_overlay". */
     val skipReason: String? = null,
+    /** Step 1: did the video affect them? null = the question wasn't asked. */
+    val affected: Boolean? = null,
+    /** Step 1: how it affected them (free text, may be empty). */
+    val affectedHow: String = "",
 ) {
     val ageRestricted: Boolean get() = categories.any { it in Labels.HARMFUL }
 
@@ -39,10 +47,12 @@ data class UserAnswer(
 }
 
 /**
- * Full-screen popup shown over the feed after a swipe: "What was the video you just watched?".
- * Built with plain Views (an overlay window has no Activity for Compose). It blocks touches to the
- * app below, so the participant can't keep scrolling with the popup open. FLAG_SECURE keeps it out
- * of the screen capture.
+ * Full-screen popup shown over the feed after a swipe, in two steps:
+ *   1. "Did this video affect you?"  checkbox + "how?" text field
+ *   2. "What was that video?"         category chips (best fit first) + optional note
+ * Built with plain Views (an overlay window has no Activity for Compose). It blocks touches to the app
+ * below, so the participant can't keep scrolling with the popup open. FLAG_SECURE keeps it out of the
+ * screen capture.
  */
 class RatingOverlay(private val context: Context) {
 
@@ -64,65 +74,78 @@ class RatingOverlay(private val context: Context) {
     ) {
         if (root != null) return
         val shownAt = SystemClock.elapsedRealtime()
-        val selected = mutableListOf<String>()
-
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(22), dp(22), dp(18))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F511151F"))
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(2), Color.parseColor("#663B82F6"))
-            }
-            elevation = dp(16).toFloat()
+        fun answerMs() = SystemClock.elapsedRealtime() - shownAt
+        val secs = (watchedMs / 1000).coerceAtLeast(1)
+        val info = buildString {
+            if (appName.isNotBlank()) append("$appName · ")
+            append("watched ${secs}s")
         }
 
-        card.addView(TextView(context).apply {
-            text = "What was that video?"
-            textSize = 19f
+        // ---------------------------------------------------------------- step 1: affect
+        val step1 = LinearLayout(this.context).apply { orientation = LinearLayout.VERTICAL }
+        step1.addView(title("Did this video affect you?"))
+        step1.addView(subtitle("$info\nFor example, did it change your mood or make you think?"))
+
+        val affectedBox = CheckBox(this.context).apply {
+            text = "Yes, it affected me"
+            textSize = 15f
             setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        val secs = (watchedMs / 1000).coerceAtLeast(1)
-        card.addView(TextView(context).apply {
-            text = buildString {
-                if (appName.isNotBlank()) append("$appName · ")
-                append("watched ${secs}s\nTap every category that fits, the best fit first.")
+            buttonTintList = ColorStateList.valueOf(Color.parseColor("#A78BFA"))
+        }
+        step1.addView(affectedBox)
+        val how = textField("How did it affect you? (optional)", lines = 3)
+        // Writing something means it did affect them.
+        how.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (!s.isNullOrBlank() && !affectedBox.isChecked) affectedBox.isChecked = true
             }
-            textSize = 13f
-            setTextColor(Color.parseColor("#9EA8C2"))
-            setPadding(0, dp(4), 0, dp(14))
+        })
+        step1.addView(how, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = dp(8) })
+        val nextButton = pillButton("Next", filled = true)
+        step1.addView(nextButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
+            .apply { topMargin = dp(14) })
+        step1.addView(linkText("I didn't change video") {
+            dismiss()
+            onNotNewVideo()
         })
 
-        val saveButton = pillButton("Save", filled = true)
-        saveButton.isEnabled = false
-        saveButton.alpha = 0.4f
+        // ---------------------------------------------------------------- step 2: categories
+        val step2 = LinearLayout(this.context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        step2.addView(title("What was that video?"))
+        step2.addView(subtitle("$info\nTap every category that fits, the best fit first."))
 
-        val grid = GridLayout(context).apply { columnCount = 2 }
+        val selected = mutableListOf<String>()
+        val saveButton = pillButton("Save", filled = true)
+        val grid = GridLayout(this.context).apply { columnCount = 2 }
         val chips = mutableMapOf<String, TextView>()
         fun refreshChips() {
             chips.forEach { (key, chip) ->
                 val pos = selected.indexOf(key)
                 val label = Labels.ALL.first { it.first == key }.second
                 chip.text = if (pos >= 0) "${pos + 1}  $label" else label
-                val harmful = key in Labels.HARMFUL
-                val accent = if (harmful) "#FB7185" else "#60A5FA"
+                val accent = if (key in Labels.HARMFUL) "#FB7185" else "#A78BFA"
                 (chip.background as GradientDrawable).apply {
-                    setColor(Color.parseColor(if (pos >= 0) accent else "#202940"))
+                    setColor(Color.parseColor(if (pos >= 0) accent else "#262040"))
                     setStroke(dp(1), Color.parseColor(accent))
                 }
-                chip.setTextColor(if (pos >= 0) Color.parseColor("#11151F") else Color.WHITE)
+                chip.setTextColor(if (pos >= 0) Color.parseColor("#14111F") else Color.WHITE)
             }
             saveButton.isEnabled = selected.isNotEmpty()
             saveButton.alpha = if (selected.isNotEmpty()) 1f else 0.4f
         }
         Labels.ALL.forEach { (key, label) ->
-            val chip = TextView(context).apply {
+            val chip = TextView(this.context).apply {
                 text = label
-                textSize = 14f
+                textSize = 13f
                 gravity = Gravity.CENTER
                 typeface = Typeface.DEFAULT_BOLD
-                setPadding(dp(8), dp(11), dp(8), dp(11))
+                setPadding(dp(6), dp(9), dp(6), dp(9))
                 background = GradientDrawable().apply { cornerRadius = dp(14).toFloat() }
                 setOnClickListener {
                     if (key in selected) selected.remove(key) else selected.add(key)
@@ -134,66 +157,65 @@ class RatingOverlay(private val context: Context) {
                 GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)
             ).apply {
                 width = 0
-                setMargins(dp(4), dp(4), dp(4), dp(4))
+                setMargins(dp(3), dp(3), dp(3), dp(3))
             })
         }
         refreshChips()
-        card.addView(grid)
+        step2.addView(grid)
 
-        val note = EditText(context).apply {
-            hint = "Note (optional)"
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#737D96"))
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            maxLines = 3
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#181E30"))
-                cornerRadius = dp(12).toFloat()
-            }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        card.addView(note, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        val note = textField("Note (optional)", lines = 2)
+        step2.addView(note, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { topMargin = dp(10) })
 
-        fun answerMs() = SystemClock.elapsedRealtime() - shownAt
+        fun affectAnswer() = affectedBox.isChecked to how.text.toString().trim().take(1000)
         saveButton.setOnClickListener {
             if (selected.isEmpty()) return@setOnClickListener
+            val (affected, howText) = affectAnswer()
             dismiss()
-            onAnswer(UserAnswer(selected.toList(), note.text.toString().trim().take(500), answerMs()))
+            onAnswer(UserAnswer(selected.toList(), note.text.toString().trim().take(500), answerMs(),
+                affected = affected, affectedHow = howText))
         }
         val skipButton = pillButton("Skip", filled = false).apply {
             setOnClickListener {
+                val (affected, howText) = affectAnswer()
                 dismiss()
                 onAnswer(UserAnswer(emptyList(), note.text.toString().trim().take(500), answerMs(),
-                    skipped = true, skipReason = "skipped"))
+                    skipped = true, skipReason = "skipped", affected = affected, affectedHow = howText))
             }
         }
-        val buttons = LinearLayout(context).apply {
+        val buttons = LinearLayout(this.context).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(skipButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(6) })
             addView(saveButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6) })
         }
-        card.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        step2.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { topMargin = dp(14) })
-
-        card.addView(TextView(context).apply {
-            text = "I didn't change video"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#9EA8C2"))
-            setPadding(0, dp(12), 0, dp(2))
-            setOnClickListener {
-                dismiss()
-                onNotNewVideo()
-            }
+        step2.addView(linkText("Back") {
+            step2.visibility = View.GONE
+            step1.visibility = View.VISIBLE
         })
 
-        val scroll = ScrollView(context).apply {
-            isFillViewport = false
-            addView(card)
+        // ---------------------------------------------------------------- card + window
+        val card = LinearLayout(this.context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(22), dp(22), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F514111F"))
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(2), Color.parseColor("#668B5CF6"))
+            }
+            elevation = dp(16).toFloat()
+            addView(step1)
+            addView(step2)
         }
-        val scrim = FrameLayout(context).apply {
+        val scroll = ScrollView(this.context).apply { addView(card) }
+        nextButton.setOnClickListener {
+            step1.visibility = View.GONE
+            step2.visibility = View.VISIBLE
+            scroll.scrollTo(0, 0)
+        }
+
+        val scrim = FrameLayout(this.context).apply {
             setBackgroundColor(Color.parseColor("#B3000000"))
             isClickable = true      // swallow touches: no scrolling the feed while the popup is open
             addView(scroll, FrameLayout.LayoutParams(dp(340), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
@@ -206,6 +228,7 @@ class RatingOverlay(private val context: Context) {
             WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
+            @Suppress("DEPRECATION")
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             windowAnimations = android.R.style.Animation_Dialog
         }
@@ -224,14 +247,55 @@ class RatingOverlay(private val context: Context) {
         root = null
     }
 
+    // ---------------------------------------------------------------- small view helpers
+
+    private fun title(text: String) = TextView(context).apply {
+        this.text = text
+        textSize = 19f
+        setTextColor(Color.WHITE)
+        typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private fun subtitle(text: String) = TextView(context).apply {
+        this.text = text
+        textSize = 13f
+        setTextColor(Color.parseColor("#A59EC2"))
+        setPadding(0, dp(4), 0, dp(12))
+    }
+
+    private fun textField(hint: String, lines: Int) = EditText(context).apply {
+        this.hint = hint
+        textSize = 14f
+        setTextColor(Color.WHITE)
+        setHintTextColor(Color.parseColor("#7A7396"))
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+            InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        minLines = 1
+        maxLines = lines
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#1C1830"))
+            cornerRadius = dp(12).toFloat()
+        }
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+    }
+
+    private fun linkText(text: String, onClick: () -> Unit) = TextView(context).apply {
+        this.text = text
+        textSize = 13f
+        gravity = Gravity.CENTER
+        setTextColor(Color.parseColor("#A59EC2"))
+        setPadding(0, dp(12), 0, dp(2))
+        setOnClickListener { onClick() }
+    }
+
     private fun pillButton(label: String, filled: Boolean) = Button(context).apply {
         text = label
         isAllCaps = false
         textSize = 15f
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(if (filled) Color.parseColor("#11151F") else Color.WHITE)
+        setTextColor(if (filled) Color.parseColor("#14111F") else Color.WHITE)
         background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (filled) "#60A5FA" else "#202940"))
+            setColor(Color.parseColor(if (filled) "#A78BFA" else "#262040"))
             cornerRadius = dp(14).toFloat()
         }
     }

@@ -93,6 +93,9 @@ object CloudSync {
             "falseSwipes" to d.falseSwipes,
             "windowCount" to windows.size,
             "user" to mapOf(
+                // null (= not stored) when the popup wasn't shown for this video
+                "affected" to answer.affected,
+                "affectedHow" to answer.affectedHow.takeIf { answer.affected != null },
                 "categories" to answer.categories.joinToString(","),
                 "mainCategory" to (answer.categories.firstOrNull() ?: ""),
                 "ageRestricted" to answer.ageRestricted,
