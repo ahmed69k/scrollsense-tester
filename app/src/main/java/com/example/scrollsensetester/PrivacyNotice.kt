@@ -36,23 +36,24 @@ object PrivacyNotice {
     const val CONSENT_SUMMARY_SUFFIX =
         " and agree to take part in the ScrollSense Tester study: for every video I watch during a " +
         "session, screenshots, the on-screen text, a transcript of the audio, the classification results " +
-        "and my own answers (including whether and how a video affected me) are stored together with my random account ID (not my username) and reviewed " +
+        "and my own answers (including how I feel at that moment) are stored together with my random account ID (not my username) and reviewed " +
         "by the researchers."
 
     val sections: List<Pair<String, String>> = listOf(
         "About this study" to
             "ScrollSense Tester checks how well the ScrollSense content classifier works. While a session " +
             "runs, the app analyses the videos you watch in short-video apps. Once every " +
-            "${TesterController.PROMPT_EVERY} videos, when you swipe on, it asks you whether that video affected " +
-            "you and how, and which categories it belonged to. Your answers are compared with the " +
+            "${TesterController.PROMPT_EVERY} videos, when you swipe on, it asks you how you feel at that " +
+            "moment (two 1–9 scales: how pleasant and how calm or excited) and which categories the video " +
+            "belonged to. Your answers are compared with the " +
             "classifier's results to measure and improve its accuracy and to understand how content affects " +
             "viewers. Participation is voluntary.\n" +
             "Researcher / data controller: $CONTROLLER. Contact: $CONTACT.",
 
         "What is recorded" to
             "For every video you watch during a session:\n" +
-            "• for the videos you are asked about: whether the video affected you and how (in your own " +
-            "words), the categories you chose, an optional note, how long you took to answer, or that you " +
+            "• for the videos you are asked about: how you felt at that moment (your two 1–9 ratings), " +
+            "the categories you chose, an optional note, how long you took to answer, or that you " +
             "skipped it;\n" +
             "• the app it was watched in, how long you watched it and its position in the session;\n" +
             "• for every 5 seconds of the video: a small, low-quality screenshot (480 pixels on the longest " +
@@ -149,8 +150,8 @@ fun ConsentUpdateDialog(onSignOut: () -> Unit) {
                 Text(
                     "During sessions, screenshots, on-screen text, an audio transcript and the classification " +
                         "results of every video you watch are stored with your random account ID (not your " +
-                        "username). Once every ${TesterController.PROMPT_EVERY} videos you are asked whether " +
-                        "and how the last one affected you and what kind of video it was; your answers are stored too. Please read the notice and accept to continue.",
+                        "username). Once every ${TesterController.PROMPT_EVERY} videos you are asked how " +
+                        "you feel at that moment and what kind of video the last one was; your answers are stored too. Please read the notice and accept to continue.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Row(verticalAlignment = Alignment.Top) {

@@ -229,8 +229,8 @@ class MainActivity : ComponentActivity() {
 
                 Text(
                     "How it works: start a session, open TikTok, Reels or Shorts and scroll as usual. Every " +
-                        "${TesterController.PROMPT_EVERY} videos, when you swipe on, a popup asks whether the last " +
-                        "video affected you and how, then what kind of video it was. Pick every category that fits " +
+                        "${TesterController.PROMPT_EVERY} videos, when you swipe on, a popup asks how you feel at " +
+                        "the moment (two 1–9 scales), then what kind of video the last one was. Pick every category that fits " +
                         "(the best fit first). If the popup appears although you didn't change video, tap " +
                         "\"I didn't change video\".",
                     style = MaterialTheme.typography.bodySmall,

@@ -1,22 +1,18 @@
 package com.example.scrollsensetester
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
-import android.text.Editable
 import android.text.InputType
-import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
@@ -34,10 +30,10 @@ data class UserAnswer(
     val skipped: Boolean = false,
     /** Why there is no rating: "skipped" (user), "not_asked", "too_short", "session_ended", "no_overlay". */
     val skipReason: String? = null,
-    /** Step 1: did the video affect them? null = the question wasn't asked. */
-    val affected: Boolean? = null,
-    /** Step 1: how it affected them (free text, may be empty). */
-    val affectedHow: String = "",
+    /** Step 1, SAM pleasure: 1 = very positive … 9 = very negative (as shown). null = not asked. */
+    val valence: Int? = null,
+    /** Step 1, SAM arousal: 1 = very excited/activated … 9 = very calm/relaxed (as shown). null = not asked. */
+    val arousal: Int? = null,
 ) {
     val ageRestricted: Boolean get() = categories.any { it in Labels.HARMFUL }
 
@@ -48,8 +44,8 @@ data class UserAnswer(
 
 /**
  * Full-screen popup shown over the feed after a swipe, in two steps:
- *   1. "Did this video affect you?"  checkbox + "how?" text field
- *   2. "What was that video?"         category chips (best fit first) + optional note
+ *   1. "How do you feel at the moment?"  two SAM scales (pleasure, arousal), 1–9 each
+ *   2. "What was that video?"            category chips (best fit first) + optional note
  * Built with plain Views (an overlay window has no Activity for Compose). It blocks touches to the app
  * below, so the participant can't keep scrolling with the popup open. FLAG_SECURE keeps it out of the
  * screen capture.
@@ -81,30 +77,27 @@ class RatingOverlay(private val context: Context) {
             append("watched ${secs}s")
         }
 
-        // ---------------------------------------------------------------- step 1: affect
+        // ---------------------------------------------------------------- step 1: SAM (pleasure + arousal)
         val step1 = LinearLayout(this.context).apply { orientation = LinearLayout.VERTICAL }
-        step1.addView(title("Did this video affect you?"))
-        step1.addView(subtitle("$info\nFor example, did it change your mood or make you think?"))
+        step1.addView(title("How do you feel at the moment?"))
+        step1.addView(subtitle("$info\nTap a number on each scale."))
 
-        val affectedBox = CheckBox(this.context).apply {
-            text = "Yes, it affected me"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            buttonTintList = ColorStateList.valueOf(Color.parseColor("#A78BFA"))
-        }
-        step1.addView(affectedBox)
-        val how = textField("How did it affect you? (optional)", lines = 3)
-        // Writing something means it did affect them.
-        how.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                if (!s.isNullOrBlank() && !affectedBox.isChecked) affectedBox.isChecked = true
-            }
-        })
-        step1.addView(how, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { topMargin = dp(8) })
         val nextButton = pillButton("Next", filled = true)
+        lateinit var valenceScale: SamScaleView
+        lateinit var arousalScale: SamScaleView
+        fun refreshNext() {
+            val ok = valenceScale.value > 0 && arousalScale.value > 0
+            nextButton.isEnabled = ok
+            nextButton.alpha = if (ok) 1f else 0.4f
+        }
+        valenceScale = SamScaleView(this.context, SamScaleView.Kind.VALENCE) { refreshNext() }
+        arousalScale = SamScaleView(this.context, SamScaleView.Kind.AROUSAL) { refreshNext() }
+        val fullWidth = { LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
+        step1.addView(valenceScale, fullWidth())
+        step1.addView(scaleLabels("Very positive", "Very negative"), fullWidth().apply { topMargin = dp(2) })
+        step1.addView(arousalScale, fullWidth().apply { topMargin = dp(18) })
+        step1.addView(scaleLabels("Very excited/\nactivated", "Very calm/\nrelaxed"), fullWidth().apply { topMargin = dp(2) })
+        refreshNext()
         step1.addView(nextButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
             .apply { topMargin = dp(14) })
         step1.addView(linkText("I didn't change video") {
@@ -129,12 +122,12 @@ class RatingOverlay(private val context: Context) {
                 val pos = selected.indexOf(key)
                 val label = Labels.ALL.first { it.first == key }.second
                 chip.text = if (pos >= 0) "${pos + 1}  $label" else label
-                val accent = if (key in Labels.HARMFUL) "#FB7185" else "#A78BFA"
+                val accent = if (key in Labels.HARMFUL) "#FB7185" else "#60A5FA"
                 (chip.background as GradientDrawable).apply {
-                    setColor(Color.parseColor(if (pos >= 0) accent else "#262040"))
+                    setColor(Color.parseColor(if (pos >= 0) accent else "#202940"))
                     setStroke(dp(1), Color.parseColor(accent))
                 }
-                chip.setTextColor(if (pos >= 0) Color.parseColor("#14111F") else Color.WHITE)
+                chip.setTextColor(if (pos >= 0) Color.parseColor("#11151F") else Color.WHITE)
             }
             saveButton.isEnabled = selected.isNotEmpty()
             saveButton.alpha = if (selected.isNotEmpty()) 1f else 0.4f
@@ -167,20 +160,20 @@ class RatingOverlay(private val context: Context) {
         step2.addView(note, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { topMargin = dp(10) })
 
-        fun affectAnswer() = affectedBox.isChecked to how.text.toString().trim().take(1000)
+        // Step 1 must be complete to reach step 2, so both values are set here.
+        fun valence() = valenceScale.value.takeIf { it > 0 }
+        fun arousal() = arousalScale.value.takeIf { it > 0 }
         saveButton.setOnClickListener {
             if (selected.isEmpty()) return@setOnClickListener
-            val (affected, howText) = affectAnswer()
             dismiss()
             onAnswer(UserAnswer(selected.toList(), note.text.toString().trim().take(500), answerMs(),
-                affected = affected, affectedHow = howText))
+                valence = valence(), arousal = arousal()))
         }
         val skipButton = pillButton("Skip", filled = false).apply {
             setOnClickListener {
-                val (affected, howText) = affectAnswer()
                 dismiss()
                 onAnswer(UserAnswer(emptyList(), note.text.toString().trim().take(500), answerMs(),
-                    skipped = true, skipReason = "skipped", affected = affected, affectedHow = howText))
+                    skipped = true, skipReason = "skipped", valence = valence(), arousal = arousal()))
             }
         }
         val buttons = LinearLayout(this.context).apply {
@@ -200,9 +193,9 @@ class RatingOverlay(private val context: Context) {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(22), dp(22), dp(18))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F514111F"))
+                setColor(Color.parseColor("#F511151F"))
                 cornerRadius = dp(24).toFloat()
-                setStroke(dp(2), Color.parseColor("#668B5CF6"))
+                setStroke(dp(2), Color.parseColor("#663B82F6"))
             }
             elevation = dp(16).toFloat()
             addView(step1)
@@ -259,21 +252,36 @@ class RatingOverlay(private val context: Context) {
     private fun subtitle(text: String) = TextView(context).apply {
         this.text = text
         textSize = 13f
-        setTextColor(Color.parseColor("#A59EC2"))
+        setTextColor(Color.parseColor("#9EA8C2"))
         setPadding(0, dp(4), 0, dp(12))
+    }
+
+    /** The two end labels under a SAM scale: [left] under 1, [right] under 9. */
+    private fun scaleLabels(left: String, right: String) = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addView(scaleLabel(left, Gravity.START), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(scaleLabel(right, Gravity.END), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    }
+
+    /** End label under a SAM scale (under 1 or under 9). */
+    private fun scaleLabel(text: String, gravity: Int) = TextView(context).apply {
+        this.text = text
+        this.gravity = gravity
+        textSize = 12f
+        setTextColor(Color.parseColor("#9EA8C2"))
     }
 
     private fun textField(hint: String, lines: Int) = EditText(context).apply {
         this.hint = hint
         textSize = 14f
         setTextColor(Color.WHITE)
-        setHintTextColor(Color.parseColor("#7A7396"))
+        setHintTextColor(Color.parseColor("#737D96"))
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
             InputType.TYPE_TEXT_FLAG_MULTI_LINE
         minLines = 1
         maxLines = lines
         background = GradientDrawable().apply {
-            setColor(Color.parseColor("#1C1830"))
+            setColor(Color.parseColor("#181E30"))
             cornerRadius = dp(12).toFloat()
         }
         setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -283,7 +291,7 @@ class RatingOverlay(private val context: Context) {
         this.text = text
         textSize = 13f
         gravity = Gravity.CENTER
-        setTextColor(Color.parseColor("#A59EC2"))
+        setTextColor(Color.parseColor("#9EA8C2"))
         setPadding(0, dp(12), 0, dp(2))
         setOnClickListener { onClick() }
     }
@@ -293,9 +301,9 @@ class RatingOverlay(private val context: Context) {
         isAllCaps = false
         textSize = 15f
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(if (filled) Color.parseColor("#14111F") else Color.WHITE)
+        setTextColor(if (filled) Color.parseColor("#11151F") else Color.WHITE)
         background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (filled) "#A78BFA" else "#262040"))
+            setColor(Color.parseColor(if (filled) "#60A5FA" else "#202940"))
             cornerRadius = dp(14).toFloat()
         }
     }

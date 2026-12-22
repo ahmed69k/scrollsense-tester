@@ -94,8 +94,10 @@ object CloudSync {
             "windowCount" to windows.size,
             "user" to mapOf(
                 // null (= not stored) when the popup wasn't shown for this video
-                "affected" to answer.affected,
-                "affectedHow" to answer.affectedHow.takeIf { answer.affected != null },
+                // SAM, as shown on screen: valence 1 = very positive … 9 = very negative,
+                // arousal 1 = very excited/activated … 9 = very calm/relaxed.
+                "valence" to answer.valence,
+                "arousal" to answer.arousal,
                 "categories" to answer.categories.joinToString(","),
                 "mainCategory" to (answer.categories.firstOrNull() ?: ""),
                 "ageRestricted" to answer.ageRestricted,
