@@ -142,9 +142,19 @@ object TesterController {
         refreshWaiting()
     }
 
-    /** From [VideoSwipeService] (main thread): the feed moved to another video. */
-    fun onSwipe(pkg: String, atMs: Long, direction: String, method: String) {
+    /**
+     * From [VideoSwipeService] (main thread): the feed moved to another video.
+     * [inStudyApp] = one of the 4 study apps is still on screen (else no popup is shown now).
+     */
+    fun onSwipe(pkg: String, atMs: Long, direction: String, method: String, inStudyApp: Boolean) {
         if (!_sessionActive.value || popupOpen) return
+        // Swipes outside TikTok / Instagram / YouTube / Facebook never count (the service filters them too).
+        if (!ForegroundAppDetector.isRecordedApp(pkg)) return
+        // The 5-day study is over: stop at the first swipe after the deadline (the app may be in the background).
+        if (StudyPeriod.isOver(atMs)) {
+            stopSession()
+            return
+        }
         val d = current ?: return
         d.endMs = atMs
         d.swipeApp = pkg
@@ -164,8 +174,18 @@ object TesterController {
         }
 
         videosSincePrompt++
+        Log.d(TAG, "video ${d.order} watched ${watched}ms: $videosSincePrompt/$PROMPT_EVERY since last popup")
         if (videosSincePrompt < PROMPT_EVERY) {
             // Recorded and uploaded like any other video, just without asking.
+            endVideo(d, UserAnswer.notRated("not_asked"))
+            startNewVideo()
+            return
+        }
+        if (!inStudyApp) {
+            // It's this video's turn, but the participant already left the app: no popup over another
+            // app or the home screen. The popup comes at the next swipe in one of the 4 apps instead.
+            Log.d(TAG, "popup due, but a study app is no longer on screen: postponed")
+            videosSincePrompt = PROMPT_EVERY - 1
             endVideo(d, UserAnswer.notRated("not_asked"))
             startNewVideo()
             return
@@ -179,6 +199,7 @@ object TesterController {
             watchedMs = watched,
             appName = appName,
             onAnswer = { answer ->
+                Log.d(TAG, "popup answered (skipped=${answer.skipped})")
                 popupOpen = false
                 awaitingAnswer = null
                 endVideo(d, answer)
@@ -186,8 +207,9 @@ object TesterController {
             },
             onNotNewVideo = {
                 // False alarm: keep recording the same video (same id, the server keeps its state).
-                // It still counts as watched, so the popup comes back at the next real swipe.
-                videosSincePrompt = PROMPT_EVERY - 1
+                // Counting starts again from 0, so the next popup comes after another PROMPT_EVERY swipes
+                // (not at the next swipe, which made the popup appear on every swipe).
+                Log.d(TAG, "popup: 'I didn't change video'")
                 popupOpen = false
                 awaitingAnswer = null
                 d.endMs = 0

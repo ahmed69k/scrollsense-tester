@@ -64,7 +64,6 @@ class VideoSwipeService : AccessibilityService() {
     )
 
     private val handler = Handler(Looper.getMainLooper())
-    private val excluded by lazy { ForegroundAppDetector.excludedPackages(this) }
     private val settledIndex = HashMap<String, Int>()   // last item index per app after a burst
     private var burst: Burst? = null
     private val finishBurst = Runnable { finish() }
@@ -72,7 +71,8 @@ class VideoSwipeService : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
         if (e.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) return
         val pkg = e.packageName?.toString() ?: return
-        if (pkg in excluded) return
+        // Only TikTok, Instagram, YouTube and Facebook: swipes anywhere else are ignored (no popup).
+        if (!ForegroundAppDetector.isRecordedApp(pkg)) return
         val dx = e.scrollDeltaX
         val dy = e.scrollDeltaY
         val dm = resources.displayMetrics
@@ -139,7 +139,15 @@ class VideoSwipeService : AccessibilityService() {
             TAG, "burst pkg=${b.pkg} events=${b.events} index=${b.startIndex}->${b.endIndex} " +
                 "dy=${if (b.deltaKnown) b.deltaY else "?"} -> ${if (isBoundary) "NEW VIDEO ($direction, $method)" else "same video"}"
         )
-        if (isBoundary) TesterController.onSwipe(b.pkg, b.startMs, direction, method)
+        if (isBoundary) {
+            // The burst ends ~0.5 s after the scroll: the participant may have left the app by now (home
+            // screen, another app, notification shade). The popup is only shown over one of the 4 apps.
+            // (Unknown window = assume still the swiped app, which is a study app, so popups never get lost.)
+            val onScreen = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull() ?: b.pkg
+            val inStudyApp = ForegroundAppDetector.isRecordedApp(onScreen)
+            if (!inStudyApp) Log.d(TAG, "swipe in ${b.pkg}, but now on screen: $onScreen -> no popup now")
+            TesterController.onSwipe(b.pkg, b.startMs, direction, method, inStudyApp)
+        }
     }
 
     override fun onInterrupt() = Unit

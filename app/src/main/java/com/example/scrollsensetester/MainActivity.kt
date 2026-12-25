@@ -8,6 +8,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
@@ -17,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,11 +29,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.scrollsensetester.ui.theme.ScrollSenseTesterTheme
+import kotlinx.coroutines.delay
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -57,7 +63,7 @@ class MainActivity : ComponentActivity() {
                     .putExtra("code", res.resultCode)
                     .putExtra("data", data)
             )
-            TesterController.startSession(this, SERVER_URL, API_KEY)
+            startRecording()
         } else {
             Toast.makeText(this, "Screen capture permission is required", Toast.LENGTH_SHORT).show()
         }
@@ -79,14 +85,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        AuthManager.init()
-        CloudSync.init()
+        AuthManager.init(this)
+        CloudSync.init(this)
         ScreenCaptureService.onShutdown = { TesterController.onCaptureStopped() }
         warmUpServer()
 
         setContent {
             ScrollSenseTesterTheme {
                 val user by AuthManager.user.collectAsState()
+                val prolificId by AuthManager.prolificId.collectAsState()
+                LaunchedEffect(prolificId) {
+                    StudyPeriod.load(this@MainActivity, prolificId)
+                }
                 LaunchedEffect(user?.uid) {
                     if (user == null) CloudSync.resetConsentState()
                     if (user != null) {
@@ -94,7 +104,7 @@ class MainActivity : ComponentActivity() {
                         CloudSync.refreshConsent()
                     }
                 }
-                if (user == null) {
+                if (user == null || prolificId == null) {
                     LoginScreen()
                 } else {
                     val consentLoaded by CloudSync.consentLoaded.collectAsState()
@@ -124,12 +134,25 @@ class MainActivity : ComponentActivity() {
     private fun onStartClicked() {
         warmUpServer()
         if (ScreenCaptureService.projectionAlive) {
-            TesterController.startSession(this, SERVER_URL, API_KEY)
+            startRecording()
             return
         }
         val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.POST_NOTIFICATIONS
         permissionLauncher.launch(perms.toTypedArray())
+    }
+
+    /** Starts the 5-day study on the first start (later calls resume it) and records. */
+    private fun startRecording() {
+        if (StudyPeriod.isOver()) return
+        StudyPeriod.begin()
+        TesterController.startSession(this, SERVER_URL, API_KEY)
+    }
+
+    /** Hidden dev stop (5 taps on the countdown): ends recording and forgets the study, no feedback. */
+    private fun devStop() {
+        TesterController.stopSession()
+        StudyPeriod.reset()
     }
 
     /** GET /health so a scaled-to-zero Cloud Run instance starts loading models now. */
@@ -147,9 +170,26 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MainScreen(consentOk: Boolean) {
         val active by TesterController.sessionActive.collectAsState()
-        val stats by TesterController.stats.collectAsState()
-        val username by AuthManager.username.collectAsState()
+        val prolificId by AuthManager.prolificId.collectAsState()
+        val studyStart by StudyPeriod.startMs.collectAsState()
         val ready = hasOverlay.value && hasSwipeService.value && hasUsageAccess.value && consentOk
+
+        // Clock for the countdown; also ends the session when the 5 days are over.
+        var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(studyStart) {
+            while (true) {
+                now = System.currentTimeMillis()
+                if (StudyPeriod.isOver(now) && TesterController.sessionActive.value) TesterController.stopSession()
+                delay(1_000)
+            }
+        }
+        val study = when {
+            studyStart == 0L -> Study.NOT_STARTED
+            now < StudyPeriod.endMs(studyStart) -> Study.RUNNING
+            else -> Study.OVER
+        }
+        val remainingMs = if (studyStart == 0L) StudyPeriod.DURATION_MS
+            else (StudyPeriod.endMs(studyStart) - now).coerceAtLeast(0)
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(
@@ -171,17 +211,18 @@ class MainActivity : ComponentActivity() {
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
                         )
                         Text(
-                            username?.let { "@$it" } ?: "Rate the videos you watch",
+                            prolificId?.let { "Prolific ID: $it" } ?: "Rate the videos you watch",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    TextButton(onClick = { signOut() }) { Text("Sign out") }
+                    // No signing out mid-study (it would stop recording).
+                    if (study != Study.RUNNING) TextButton(onClick = { signOut() }) { Text("Sign out") }
                 }
 
-                SessionControlCard(active = active, ready = ready)
+                SessionControlCard(active = active, ready = ready, study = study, remainingMs = remainingMs)
 
-                if (!active) {
+                if (!active && study != Study.OVER) {
                     BrandCard {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             FeatureHeader(
@@ -203,32 +244,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                BrandCard {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FeatureHeader(
-                            "📊", if (active) "Session running" else "This app session",
-                            MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        StatRow("Videos rated", stats.rated)
-                        StatRow("Skipped by you", stats.skipped)
-                        StatRow("Recorded without asking", stats.notAsked)
-                        StatRow("Too short (no popup)", stats.tooShort)
-                        StatRow("False swipe detections", stats.falseSwipes)
-                        StatRow("Uploaded", stats.uploaded)
-                        StatRow("Waiting for results", stats.waiting)
-                        if (stats.lastSwipe.isNotBlank()) {
-                            Text(
-                                "Last swipe: ${stats.lastSwipe}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
                 Text(
-                    "How it works: start a session, open TikTok, Reels or Shorts and scroll as usual. Every " +
+                    "How it works: start the study once; it runs for 5 days. Use TikTok, Instagram, YouTube or Facebook as " +
+                        "usual. If screen sharing stops (for example when the phone locks), open this app and tap " +
+                        "Resume. Every " +
                         "${TesterController.PROMPT_EVERY} videos, when you swipe on, a popup asks how you feel at " +
                         "the moment (two 1–9 scales), then what kind of video the last one was. Pick every category that fits " +
                         "(the best fit first). If the popup appears although you didn't change video, tap " +
@@ -240,9 +259,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Status pill + start/stop button, styled like ScrollSense's ActiveControlCard. */
+    private enum class Study { NOT_STARTED, RUNNING, OVER }
+
+    /**
+     * Status pill + start button / 5-day countdown, styled like ScrollSense's ActiveControlCard. There is
+     * no stop button: 5 quick taps on the countdown stop the study, without any feedback (dev only).
+     */
     @Composable
-    private fun SessionControlCard(active: Boolean, ready: Boolean) {
+    private fun SessionControlCard(active: Boolean, ready: Boolean, study: Study, remainingMs: Long) {
         val primary = MaterialTheme.colorScheme.primary
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -272,7 +296,9 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = when {
+                            study == Study.OVER -> "STUDY COMPLETE"
                             active -> "SESSION ACTIVE"
+                            study == Study.RUNNING -> "PAUSED"
                             ready -> "READY TO START"
                             else -> "SETUP NEEDED"
                         },
@@ -284,29 +310,41 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                if (study != Study.NOT_STARTED) {
+                    Spacer(Modifier.height(18.dp))
+                    Countdown(remainingMs, highlight = active)
+                }
+
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    if (active) "Scroll your feed: a popup asks about each video."
-                    else "Start, then open TikTok, Reels or Shorts.",
+                    when {
+                        study == Study.OVER -> "Thank you for taking part!"
+                        active -> "Scroll your feed as usual. Recording continues in the background."
+                        study == Study.RUNNING -> "Screen sharing stopped (for example when the phone locked). " +
+                            "Tap Resume to continue the study."
+                        else -> "The study runs for 5 days from when you start."
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
-                Spacer(Modifier.height(22.dp))
 
-                Button(
-                    onClick = { if (active) TesterController.stopSession() else onStartClicked() },
-                    enabled = active || ready,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (active) MaterialTheme.colorScheme.error else primary
-                    ),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
-                    modifier = Modifier.fillMaxWidth().height(58.dp)
-                ) {
-                    Text(
-                        if (active) "■  Stop session" else "▶  Start session",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
+                // Start (first time) or Resume (sharing stopped). Never a stop button.
+                if (!active && study != Study.OVER) {
+                    Spacer(Modifier.height(22.dp))
+                    Button(
+                        onClick = { onStartClicked() },
+                        enabled = ready,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = primary),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+                        modifier = Modifier.fillMaxWidth().height(58.dp)
+                    ) {
+                        Text(
+                            if (study == Study.RUNNING) "▶  Resume" else "▶  Start the study",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
             }
         }
@@ -341,15 +379,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** "4d 23:59:59" until the study ends. Tapping it 5 times quickly stops the study (no ripple, no message). */
     @Composable
-    private fun StatRow(label: String, value: Int) {
-        Row {
-            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    private fun Countdown(remainingMs: Long, highlight: Boolean) {
+        var taps by remember { mutableIntStateOf(0) }
+        var lastTap by remember { mutableLongStateOf(0L) }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.pointerInput(Unit) {
+                detectTapGestures {
+                    val t = SystemClock.elapsedRealtime()
+                    taps = if (t - lastTap < 1_500) taps + 1 else 1
+                    lastTap = t
+                    if (taps >= 5) {
+                        taps = 0
+                        devStop()
+                    }
+                }
+            }
+        ) {
             Text(
-                value.toString(),
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
+                formatRemaining(remainingMs),
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                )
+            )
+            Text(
+                "until the study ends",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+
+    private fun formatRemaining(ms: Long): String {
+        val s = ms / 1000
+        return String.format(Locale.US, "%dd %02d:%02d:%02d", s / 86_400, s % 86_400 / 3600, s % 3600 / 60, s % 60)
     }
 }

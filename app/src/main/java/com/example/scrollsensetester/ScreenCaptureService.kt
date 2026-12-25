@@ -78,6 +78,8 @@ class ScreenCaptureService : Service() {
         const val FRAME_EVERY_MS = 1_000L      // = Config.frame_every_sec
         const val SAMPLE_RATE = 16_000
         private const val TICK_MS = 200L
+        /** How often the foreground app is checked (only the 4 study apps are recorded). */
+        private const val APP_CHECK_MS = 500L
         /** Don't close a regular window while the feed is moving: it may be a swipe in progress. */
         private const val SCROLL_QUIET_MS = 900L
         private const val CHANNEL_ID = "screen_analysis"
@@ -245,6 +247,7 @@ class ScreenCaptureService : Service() {
     private fun startWindowLoop() {
         scope.launch {
             var windowStart = System.currentTimeMillis()
+            var lastAppCheckMs = 0L
             while (isActive && running) {
                 while (true) {
                     val cmd = commands.tryReceive().getOrNull() ?: break
@@ -273,6 +276,15 @@ class ScreenCaptureService : Service() {
                 }
                 val now = System.currentTimeMillis()
                 val video = currentVideo
+                // Only TikTok / Instagram / YouTube / Facebook are recorded: whatever was captured while
+                // another app (or the home screen) was open is thrown away, and the window restarts.
+                if (capturing && now - lastAppCheckMs >= APP_CHECK_MS) {
+                    lastAppCheckMs = now
+                    if (!foregroundApp.isContentApp(foregroundApp.current())) {
+                        drainQueues()
+                        windowStart = now
+                    }
+                }
                 if (capturing && video != null && now - windowStart >= WINDOW_MS &&
                     now - lastScrollMs > SCROLL_QUIET_MS
                 ) {

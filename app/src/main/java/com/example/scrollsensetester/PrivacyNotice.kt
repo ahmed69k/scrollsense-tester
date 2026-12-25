@@ -25,8 +25,8 @@ import kotlinx.coroutines.launch
  * update the same string in database.rules.json.
  */
 object PrivacyNotice {
-    const val VERSION = "tester-2026-12-20-v2" // keep in sync with database.rules.json
-    const val LAST_UPDATED = "20 December 2026"
+    const val VERSION = "tester-2026-12-25-v3" // keep in sync with database.rules.json
+    const val LAST_UPDATED = "25 December 2026"
 
     private const val CONTROLLER = "Ahmed Assem"
     private const val CONTACT = "ahmedassem04@gmail.com"
@@ -36,13 +36,14 @@ object PrivacyNotice {
     const val CONSENT_SUMMARY_SUFFIX =
         " and agree to take part in the ScrollSense Tester study: for every video I watch during a " +
         "session, screenshots, the on-screen text, a transcript of the audio, the classification results " +
-        "and my own answers (including how I feel at that moment) are stored together with my random account ID (not my username) and reviewed " +
+        "and my own answers (including how I feel at that moment) are stored together with my Prolific ID and reviewed " +
         "by the researchers."
 
     val sections: List<Pair<String, String>> = listOf(
         "About this study" to
-            "ScrollSense Tester checks how well the ScrollSense content classifier works. While a session " +
-            "runs, the app analyses the videos you watch in short-video apps. Once every " +
+            "ScrollSense Tester checks how well the ScrollSense content classifier works. The study runs for " +
+            "5 days from when you start it. While it runs, the app analyses the videos you watch in TikTok, Instagram, YouTube and Facebook, and nothing " +
+            "else. Once every " +
             "${TesterController.PROMPT_EVERY} videos, when you swipe on, it asks you how you feel at that " +
             "moment (two 1–9 scales: how pleasant and how calm or excited) and which categories the video " +
             "belonged to. Your answers are compared with the " +
@@ -53,30 +54,32 @@ object PrivacyNotice {
         "What is recorded" to
             "For every video you watch during a session:\n" +
             "• for the videos you are asked about: how you felt at that moment (your two 1–9 ratings), " +
-            "the categories you chose, an optional note, how long you took to answer, or that you " +
-            "skipped it;\n" +
+            "the categories you chose, an optional note and how long you took to answer;\n" +
             "• the app it was watched in, how long you watched it and its position in the session;\n" +
             "• for every 5 seconds of the video: a small, low-quality screenshot (480 pixels on the longest " +
             "side), the text read from the screen (on your phone), a transcript of the speech in the audio " +
             "and its language, and the classification results.\n" +
-            "No date or clock time is stored, and the raw audio is not stored. Nothing is recorded when no " +
-            "session is running.",
+            "Only TikTok, Instagram, YouTube and Facebook are recorded: whatever you do in any other app or " +
+            "on the home screen is discarded on your phone and never stored or sent. No date or clock time " +
+            "is stored, and the raw audio is not stored. Nothing is recorded when no session is running.",
 
         "Video detection" to
             "To notice when you swipe to the next video, the app uses an accessibility service that only " +
-            "looks at scroll movements in other apps (and the size of the scrolling area). It does not read " +
+            "looks at scroll movements in TikTok, Instagram, YouTube and Facebook (and the size of the " +
+            "scrolling area). It does not read " +
             "what you type and does nothing while no session is running. You can turn it off at any time in " +
             "Settings → Accessibility.",
 
         "How recordings are linked to you" to
-            "Every video carries your account ID: a random code Firebase generates when you register. It is " +
-            "not your username, but it lets the researchers see which videos came from the same participant. " +
-            "The data is therefore pseudonymous, not anonymous. A screenshot can still reveal who you are if " +
-            "your name, face or contacts are visible on screen.",
+            "Every video is stored under your Prolific ID, so the researchers can link your recordings to " +
+            "your Prolific participation (for example to pay you). The researchers do not get your name from " +
+            "this app, but Prolific knows who you are, so the data is pseudonymous, not anonymous. A " +
+            "screenshot can also reveal who you are if your name, face or contacts are visible on screen.",
 
         "Please be careful what you show" to
-            "Stop the session before opening anything you or others would not want the researchers to see, " +
-            "such as private messages, banking, health information or intimate content.",
+            "Recording runs during the whole study. While screen sharing is on, avoid opening anything you " +
+            "or others would not want the researchers to see, such as private messages, banking, health " +
+            "information or intimate content.",
 
         "Sensitive information" to
             "The recorded content and your answers may reveal sensitive information (for example about " +
@@ -93,8 +96,8 @@ object PrivacyNotice {
 
         "Legal basis and your rights" to
             "Your explicit consent (GDPR Art. 6(1)(a) and 9(2)(a)), for scientific research with the safeguards " +
-            "of Art. 89. You can withdraw at any time without giving a reason: contact $CONTACT with your " +
-            "username and we will find your recordings through your account ID and delete them. You can also " +
+            "of Art. 89. You can withdraw at any time without giving a reason: contact $CONTACT (or message " +
+            "the researchers on Prolific) with your Prolific ID and we will delete your recordings. You can also " +
             "access, correct or export your data, restrict or object to its processing, and complain to your " +
             "national data protection authority.",
 
@@ -149,8 +152,7 @@ fun ConsentUpdateDialog(onSignOut: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     "During sessions, screenshots, on-screen text, an audio transcript and the classification " +
-                        "results of every video you watch are stored with your random account ID (not your " +
-                        "username). Once every ${TesterController.PROMPT_EVERY} videos you are asked how " +
+                        "results of every video you watch are stored with your Prolific ID. Once every ${TesterController.PROMPT_EVERY} videos you are asked how " +
                         "you feel at that moment and what kind of video the last one was; your answers are stored too. Please read the notice and accept to continue.",
                     style = MaterialTheme.typography.bodyMedium
                 )

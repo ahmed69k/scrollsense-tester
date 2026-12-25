@@ -54,6 +54,7 @@ class RatingOverlay(private val context: Context) {
 
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var root: View? = null
+    private val audioHold = FeedAudioHold(context)
 
     private fun dp(v: Int) = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), context.resources.displayMetrics
@@ -169,19 +170,8 @@ class RatingOverlay(private val context: Context) {
             onAnswer(UserAnswer(selected.toList(), note.text.toString().trim().take(500), answerMs(),
                 valence = valence(), arousal = arousal()))
         }
-        val skipButton = pillButton("Skip", filled = false).apply {
-            setOnClickListener {
-                dismiss()
-                onAnswer(UserAnswer(emptyList(), note.text.toString().trim().take(500), answerMs(),
-                    skipped = true, skipReason = "skipped", valence = valence(), arousal = arousal()))
-            }
-        }
-        val buttons = LinearLayout(this.context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(skipButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(6) })
-            addView(saveButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6) })
-        }
-        step2.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        // No skip: the categories are required (Save stays disabled until one is chosen).
+        step2.addView(saveButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
             .apply { topMargin = dp(14) })
         step2.addView(linkText("Back") {
             step2.visibility = View.GONE
@@ -228,6 +218,7 @@ class RatingOverlay(private val context: Context) {
         root = scrim
         try {
             wm.addView(scrim, params)
+            audioHold.hold()     // pause (or else mute) the feed behind the popup
         } catch (e: Exception) {
             root = null
             // No overlay permission: record the video as unrated rather than losing it.
@@ -236,6 +227,7 @@ class RatingOverlay(private val context: Context) {
     }
 
     fun dismiss() {
+        audioHold.release()
         root?.let { runCatching { wm.removeView(it) } }
         root = null
     }

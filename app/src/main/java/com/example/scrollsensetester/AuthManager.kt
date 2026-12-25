@@ -1,97 +1,96 @@
 package com.example.scrollsensetester
 
+import android.content.Context
+import android.content.SharedPreferences
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.userProfileChangeRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
 
 /**
- * Username + password login (no email), same scheme as ScrollSense: the username is mapped to a
- * synthetic `name@users.scrollsense.invalid` identifier. Both apps use the same Firebase project, so
- * a ScrollSense account also works here (and the other way round).
+ * Participants identify themselves only with their Prolific ID (no account, no password).
+ *
+ * Under the hood the app signs in to Firebase anonymously, invisibly: the database rules and the
+ * classifier server need a Firebase user (auth.uid / ID token), and it keeps anyone without the app from
+ * writing to the database. The Prolific ID is saved on the device and stored with every video.
  */
 object AuthManager {
 
     private val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
+    private var prefs: SharedPreferences? = null
 
     private val _user = MutableStateFlow<FirebaseUser?>(null)
     val user: StateFlow<FirebaseUser?> = _user.asStateFlow()
 
-    private val _username = MutableStateFlow<String?>(null)
-    val username: StateFlow<String?> = _username.asStateFlow()
+    private val _prolificId = MutableStateFlow<String?>(null)
+    /** The participant's Prolific ID; null = not entered yet (show the ID screen). */
+    val prolificId: StateFlow<String?> = _prolificId.asStateFlow()
 
     private var listenerAttached = false
 
-    fun init() {
+    /** Prolific IDs are 24 letters/digits. */
+    private val PROLIFIC_ID_REGEX = Regex("^[A-Za-z0-9]{24}$")
+
+    fun init(context: Context) {
         if (listenerAttached) return
         listenerAttached = true
-        publish(auth.currentUser)
-        auth.addAuthStateListener { publish(it.currentUser) }
+        val p = context.applicationContext.getSharedPreferences("participant", Context.MODE_PRIVATE)
+        prefs = p
+        _prolificId.value = p.getString(KEY_PROLIFIC_ID, null)
+        _user.value = auth.currentUser
+        auth.addAuthStateListener { _user.value = it.currentUser }
     }
 
-    private fun publish(u: FirebaseUser?) {
-        _user.value = u
-        _username.value = if (u == null) null else usernameOf(u) ?: _username.value
-    }
+    fun normalize(id: String): String = id.trim()
 
-    private const val USERNAME_DOMAIN = "users.scrollsense.invalid"
-    private val USERNAME_REGEX = Regex("^[a-z0-9._]{3,20}$")
-
-    fun normalizeUsername(username: String): String = username.trim().lowercase()
-
-    fun validateUsername(username: String): String? {
-        val u = normalizeUsername(username)
+    fun validateProlificId(id: String): String? {
+        val v = normalize(id)
         return when {
-            u.isEmpty() -> "Please enter a username."
-            u.length < 3 -> "Username must be at least 3 characters."
-            u.length > 20 -> "Username must be at most 20 characters."
-            !USERNAME_REGEX.matches(u) -> "Use only letters, numbers, dots and underscores."
+            v.isEmpty() -> "Please enter your Prolific ID."
+            !PROLIFIC_ID_REGEX.matches(v) -> "A Prolific ID is 24 letters and numbers. Please check it."
             else -> null
         }
     }
 
-    private fun toSyntheticId(username: String) = "${normalizeUsername(username)}@$USERNAME_DOMAIN"
-
-    private fun usernameOf(user: FirebaseUser): String? =
-        user.displayName?.takeIf { it.isNotBlank() }
-            ?: user.email?.takeIf { it.endsWith("@$USERNAME_DOMAIN") }?.substringBefore('@')
-
-    suspend fun register(username: String, password: String): FirebaseUser {
-        val name = normalizeUsername(username)
+    /** Signs in anonymously (if needed), saves the ID and records the accepted notice. */
+    suspend fun enter(prolificId: String) {
+        val id = normalize(prolificId)
         CloudSync.pendingConsentVersion = PrivacyNotice.VERSION
-        val user = try {
-            auth.createUserWithEmailAndPassword(toSyntheticId(name), password).await().user
-                ?: error("Registration failed")
+        try {
+            // Old username accounts from earlier builds are replaced by an anonymous user.
+            if (auth.currentUser?.isAnonymous != true) {
+                auth.signOut()
+                auth.signInAnonymously().await()
+            }
         } catch (e: Exception) {
             CloudSync.pendingConsentVersion = null
             throw e
         }
+        prefs?.edit()?.putString(KEY_PROLIFIC_ID, id)?.apply()
+        _prolificId.value = id
+        CloudSync.linkParticipant(id)
         CloudSync.recordPendingConsent()
-        _username.value = name
-        user.updateProfile(userProfileChangeRequest { displayName = name }).await()
-        return user
     }
 
-    suspend fun login(username: String, password: String): FirebaseUser =
-        auth.signInWithEmailAndPassword(toSyntheticId(username), password).await().user
-            ?: error("Login failed")
-
-    fun logout() = auth.signOut()
+    /** Forgets the ID on this device (the anonymous Firebase user is dropped too). */
+    fun logout() {
+        prefs?.edit()?.remove(KEY_PROLIFIC_ID)?.apply()
+        _prolificId.value = null
+        auth.signOut()
+    }
 
     suspend fun idToken(): String? = auth.currentUser?.getIdToken(false)?.await()?.token
 
     fun friendlyError(e: Throwable): String = when ((e as? FirebaseAuthException)?.errorCode) {
-        "ERROR_INVALID_EMAIL" -> "That username is not valid."
-        "ERROR_EMAIL_ALREADY_IN_USE" -> "That username is already taken."
-        "ERROR_WEAK_PASSWORD" -> "Password is too weak (use at least 6 characters)."
-        "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL", "ERROR_USER_NOT_FOUND" ->
-            "Incorrect username or password."
-        "ERROR_USER_DISABLED" -> "This account has been disabled."
+        "ERROR_OPERATION_NOT_ALLOWED", "ERROR_ADMIN_RESTRICTED_OPERATION" ->
+            "Sign-in is not available right now. Please contact the researchers."
         "ERROR_TOO_MANY_REQUESTS" -> "Too many attempts. Please try again later."
+        "ERROR_NETWORK_REQUEST_FAILED" -> "No connection. Please check your internet and try again."
         else -> e.message ?: "Something went wrong. Please try again."
     }
+
+    private const val KEY_PROLIFIC_ID = "prolificId"
 }

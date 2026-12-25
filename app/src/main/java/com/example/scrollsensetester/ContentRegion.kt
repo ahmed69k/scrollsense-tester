@@ -5,7 +5,6 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Process
@@ -117,16 +116,14 @@ object ContentRegion {
 }
 
 /**
- * Which app is in the foreground, from usage events (needs Usage Access). Used to skip the home
- * screen, launcher, system UI, settings and this app itself.
+ * Which app is in the foreground, from usage events (needs Usage Access). Only [RECORDED_APPS] are ever
+ * recorded; everything else (home screen, other apps, this app) is dropped.
  */
 class ForegroundAppDetector(private val context: Context) {
 
     private val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
     private var lastPackage: String? = null
     private var lastQueryMs = 0L
-
-    val excluded: Set<String> by lazy { excludedPackages(context) }
 
     fun current(): String? {
         val m = usm ?: return null
@@ -146,25 +143,23 @@ class ForegroundAppDetector(private val context: Context) {
         return lastPackage
     }
 
-    fun isContentApp(pkg: String?): Boolean = pkg == null || pkg !in excluded
+    /** True only for TikTok, Instagram, YouTube and Facebook. Unknown (null) is never recorded. */
+    fun isContentApp(pkg: String?): Boolean = isRecordedApp(pkg)
 
     companion object {
-        /** Packages that are never content: launchers, system UI, settings, this app. */
-        fun excludedPackages(context: Context): Set<String> {
-            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            val launchers = context.packageManager
-                .queryIntentActivities(home, PackageManager.MATCH_ALL)
-                .map { it.activityInfo.packageName }
-            return launchers.toSet() + setOf(
-                context.packageName,
-                "android",
-                "com.android.systemui",
-                "com.android.settings",
-                "com.android.permissioncontroller",
-                "com.google.android.permissioncontroller",
-                "com.google.android.apps.nexuslauncher",
-            )
-        }
+        /** The only apps the study records: TikTok, Instagram, YouTube, Facebook (incl. Lite/regional builds). */
+        val RECORDED_APPS: Set<String> = setOf(
+            "com.zhiliaoapp.musically",      // TikTok
+            "com.ss.android.ugc.trill",      // TikTok (some regions)
+            "com.zhiliaoapp.musically.go",   // TikTok Lite
+            "com.instagram.android",         // Instagram
+            "com.instagram.lite",            // Instagram Lite
+            "com.google.android.youtube",    // YouTube
+            "com.facebook.katana",           // Facebook
+            "com.facebook.lite",             // Facebook Lite
+        )
+
+        fun isRecordedApp(pkg: String?): Boolean = pkg != null && pkg in RECORDED_APPS
 
         fun hasUsageAccess(context: Context): Boolean {
             val ops = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager

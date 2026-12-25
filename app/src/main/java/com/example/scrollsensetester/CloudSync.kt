@@ -1,6 +1,7 @@
 package com.example.scrollsensetester
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Base64
 import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
@@ -21,15 +22,18 @@ import org.json.JSONObject
  * Firebase Realtime Database for the tester (same database as ScrollSense, separate nodes):
  *
  * ```
- * tester_users/{uid}/consent         { version, acceptedAt }
- * tester/videos/{videoId}            one watched video: who (uid), the participant's answer, the
- *                                    classifier summary and every 5-second window
- * tester/videos/{videoId}/windows/{001}   screenshot, OCR text, transcript, server results
+ * tester_users/{uid}/consent          { version, acceptedAt }       uid = the app's anonymous Firebase user
+ * tester_users/{uid}/prolificId       which participant this install belongs to
+ * tester/participants/{prolificId}/lastSeq                  number of the participant's last video
+ * tester/participants/{prolificId}/videos/{key}             one watched video: the participant's
+ *                                     answer, the classifier summary and every 5-second window
+ * tester/participants/{prolificId}/videos/{key}/windows/{001}   screenshot, OCR, transcript, results
  * ```
  *
- * Pseudonymous: the uid (Firebase's random account ID) is stored, never the username, and no clock
- * time (only offsets within the session / video). Disk persistence is on, so videos recorded offline
- * are uploaded when the connection comes back, even after the app was closed.
+ * Videos are grouped by participant. Their key is "{9999999 - seq}_{videoId}" (seq = 1, 2, 3, … per
+ * participant), so the database lists them newest first without storing any clock time (only offsets
+ * within the session / video). Disk persistence is on, so videos recorded offline are uploaded when the
+ * connection comes back, even after the app was closed.
  */
 object CloudSync {
     private const val TAG = "CloudSync"
@@ -45,10 +49,12 @@ object CloudSync {
     fun uid(): String? = FirebaseAuth.getInstance().currentUser?.uid
 
     private var connectedListenerAttached = false
+    private var prefs: SharedPreferences? = null
 
-    fun init() {
+    fun init(context: Context) {
         if (connectedListenerAttached) return
         connectedListenerAttached = true
+        prefs = context.applicationContext.getSharedPreferences("cloud_sync", Context.MODE_PRIVATE)
         db.getReference(".info/connected").addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 if (snapshot.getValue(Boolean::class.java) == true) {
@@ -60,6 +66,42 @@ object CloudSync {
         })
     }
 
+    // ---------------------------------------------------------------- participant
+
+    private fun participantRef(prolificId: String) =
+        db.getReference("tester").child("participants").child(prolificId)
+
+    /**
+     * Links this install's anonymous user to the Prolific ID (the rules only let it write under that ID)
+     * and, on a fresh install, continues the participant's video numbering from the database.
+     */
+    fun linkParticipant(prolificId: String) {
+        val uid = uid() ?: return
+        db.getReference("tester_users").child(uid).child("prolificId").setValue(prolificId)
+            .addOnFailureListener { Log.w(TAG, "Participant link failed: ${it.message}") }
+        if (prefs?.contains(seqKey(prolificId)) == true) return
+        participantRef(prolificId).child("lastSeq").get().addOnSuccessListener { snap ->
+            val remote = snap.getValue(Long::class.java) ?: 0L
+            val p = prefs ?: return@addOnSuccessListener
+            if (remote > p.getLong(seqKey(prolificId), 0L)) p.edit().putLong(seqKey(prolificId), remote).apply()
+        }
+    }
+
+    private fun seqKey(prolificId: String) = "seq_$prolificId"
+
+    /** 1, 2, 3, … per participant, in upload order. */
+    @Synchronized
+    private fun nextSeq(prolificId: String): Long {
+        val p = prefs ?: return 1L
+        val seq = p.getLong(seqKey(prolificId), 0L) + 1
+        p.edit().putLong(seqKey(prolificId), seq).apply()
+        participantRef(prolificId).child("lastSeq").setValue(seq)
+        return seq
+    }
+
+    /** Newest first in the database: a higher seq gives a smaller key. The video id keeps keys unique. */
+    private fun videoKey(seq: Long, videoId: String) = "%07d_%s".format(java.util.Locale.US, 9_999_999 - seq, videoId)
+
     // ---------------------------------------------------------------- videos
 
     fun uploadVideo(
@@ -69,6 +111,7 @@ object CloudSync {
         onDone: (Boolean) -> Unit,
     ) {
         val uid = uid() ?: return onDone(false)
+        val prolificId = AuthManager.prolificId.value ?: return onDone(false)
         if (_consentVersion.value != PrivacyNotice.VERSION) {
             Log.w(TAG, "Video ${d.id} not uploaded: current notice not accepted")
             return onDone(false)
@@ -81,7 +124,9 @@ object CloudSync {
             "%03d".format(w.index) to windowRecord(w, d.startMs)
         }
         val record = mutableMapOf<String, Any?>(
-            "uid" to uid,     // Firebase's random account ID (never the username); rules require the writer's own
+            "prolificId" to prolificId,
+            "videoId" to d.id,
+            "uid" to uid,     // the install's anonymous Firebase user; rules require the writer's own
             "sessionId" to d.sessionId,
             "order" to d.order,
             "offsetInSessionMs" to d.offsetInSessionMs,
@@ -109,7 +154,7 @@ object CloudSync {
             "classifier" to classifierSummary(windows),
             "windows" to windowMap,
         )
-        db.getReference("tester").child("videos").child(d.id).setValue(record)
+        participantRef(prolificId).child("videos").child(videoKey(nextSeq(prolificId), d.id)).setValue(record)
             .addOnSuccessListener { onDone(true) }
             .addOnFailureListener {
                 Log.w(TAG, "Video upload failed: ${it.message}")
@@ -187,7 +232,7 @@ object CloudSync {
         _consentLoaded.value = false
     }
 
-    /** Reads the signed-in account's accepted notice version (after sign-in / app start). */
+    /** Reads this install's accepted notice version (after entering the ID / app start). */
     fun refreshConsent() {
         val uid = uid() ?: return
         consentRef(uid).child("version").get().addOnSuccessListener { snap ->
