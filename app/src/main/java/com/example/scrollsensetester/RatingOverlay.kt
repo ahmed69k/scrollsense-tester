@@ -64,24 +64,20 @@ class RatingOverlay(private val context: Context) {
 
     /** Main thread only. */
     fun show(
-        watchedMs: Long,
-        appName: String,
+        @Suppress("UNUSED_PARAMETER") watchedMs: Long,   // no longer shown; still logged by the caller
+        @Suppress("UNUSED_PARAMETER") appName: String,   // no longer shown (the app is still recorded)
+        /** The video was paused with a tap: no muting needed (only the mute fallback if it wasn't). */
+        feedPaused: Boolean,
         onAnswer: (UserAnswer) -> Unit,
         onNotNewVideo: () -> Unit,
     ) {
         if (root != null) return
         val shownAt = SystemClock.elapsedRealtime()
         fun answerMs() = SystemClock.elapsedRealtime() - shownAt
-        val secs = (watchedMs / 1000).coerceAtLeast(1)
-        val info = buildString {
-            if (appName.isNotBlank()) append("$appName · ")
-            append("watched ${secs}s")
-        }
-
         // ---------------------------------------------------------------- step 1: SAM (pleasure + arousal)
         val step1 = LinearLayout(this.context).apply { orientation = LinearLayout.VERTICAL }
         step1.addView(title("How do you feel at the moment?"))
-        step1.addView(subtitle("$info\nTap a number on each scale."))
+        step1.addView(subtitle("Answer both scales below. Tap the number that best matches how you feel right now."))
 
         val nextButton = pillButton("Next", filled = true)
         lateinit var valenceScale: SamScaleView
@@ -94,10 +90,14 @@ class RatingOverlay(private val context: Context) {
         valenceScale = SamScaleView(this.context, SamScaleView.Kind.VALENCE) { refreshNext() }
         arousalScale = SamScaleView(this.context, SamScaleView.Kind.AROUSAL) { refreshNext() }
         val fullWidth = { LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
-        step1.addView(valenceScale, fullWidth())
-        step1.addView(scaleLabels("Very positive", "Very negative"), fullWidth().apply { topMargin = dp(2) })
-        step1.addView(arousalScale, fullWidth().apply { topMargin = dp(18) })
-        step1.addView(scaleLabels("Very excited/\nactivated", "Very calm/\nrelaxed"), fullWidth().apply { topMargin = dp(2) })
+        step1.addView(scaleHeading("1", "How positive or negative do you feel?"), fullWidth())
+        step1.addView(valenceScale, fullWidth().apply { topMargin = dp(8) })
+        step1.addView(scaleLabels("1 = Very positive", "9 = Very negative"), fullWidth().apply { topMargin = dp(4) })
+        step1.addView(divider(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+            .apply { topMargin = dp(16); bottomMargin = dp(16) })
+        step1.addView(scaleHeading("2", "How excited or calm do you feel?"), fullWidth())
+        step1.addView(arousalScale, fullWidth().apply { topMargin = dp(8) })
+        step1.addView(scaleLabels("1 = Very excited /\nactivated", "9 = Very calm /\nrelaxed"), fullWidth().apply { topMargin = dp(4) })
         refreshNext()
         step1.addView(nextButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
             .apply { topMargin = dp(14) })
@@ -111,8 +111,8 @@ class RatingOverlay(private val context: Context) {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        step2.addView(title("What was that video?"))
-        step2.addView(subtitle("$info\nTap every category that fits, the best fit first."))
+        step2.addView(title("Which category fits the last video you watched best?"))
+        step2.addView(subtitle("Tap every category that fits, starting with the best fit. The number shows your order."))
 
         val selected = mutableListOf<String>()
         val saveButton = pillButton("Save", filled = true)
@@ -218,7 +218,7 @@ class RatingOverlay(private val context: Context) {
         root = scrim
         try {
             wm.addView(scrim, params)
-            audioHold.hold()     // pause (or else mute) the feed behind the popup
+            audioHold.hold(mute = !feedPaused)     // video paused by a tap, else mute it
         } catch (e: Exception) {
             root = null
             // No overlay permission: record the video as unrated rather than losing it.
@@ -248,6 +248,31 @@ class RatingOverlay(private val context: Context) {
         setPadding(0, dp(4), 0, dp(12))
     }
 
+    /** Numbered question above a SAM scale, e.g. "① How positive or negative do you feel?". */
+    private fun scaleHeading(number: String, text: String) = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(TextView(context).apply {
+            this.text = number
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#11151F"))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#60A5FA"))
+            }
+        }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) })
+        addView(TextView(context).apply {
+            this.text = text
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    }
+
+    private fun divider() = View(context).apply { setBackgroundColor(Color.parseColor("#202940")) }
+
     /** The two end labels under a SAM scale: [left] under 1, [right] under 9. */
     private fun scaleLabels(left: String, right: String) = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -259,8 +284,9 @@ class RatingOverlay(private val context: Context) {
     private fun scaleLabel(text: String, gravity: Int) = TextView(context).apply {
         this.text = text
         this.gravity = gravity
-        textSize = 12f
-        setTextColor(Color.parseColor("#9EA8C2"))
+        textSize = 13f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.parseColor("#BFD7FE"))
     }
 
     private fun textField(hint: String, lines: Int) = EditText(context).apply {

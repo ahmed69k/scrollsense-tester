@@ -118,6 +118,7 @@ object TesterController {
     fun stopSession() {
         if (!_sessionActive.value) return
         val now = System.currentTimeMillis()
+        if (overlay?.isShowing == true) VideoSwipeService.resumeFeed()
         overlay?.dismiss()
         popupOpen = false
         awaitingAnswer?.let { endVideo(it, UserAnswer.notRated("session_ended")) }
@@ -195,36 +196,47 @@ object TesterController {
         popupOpen = true
         awaitingAnswer = d
         val o = overlay ?: RatingOverlay(appContext).also { overlay = it }
-        o.show(
-            watchedMs = watched,
-            appName = appName,
-            onAnswer = { answer ->
-                Log.d(TAG, "popup answered (skipped=${answer.skipped})")
-                popupOpen = false
-                awaitingAnswer = null
-                endVideo(d, answer)
-                if (_sessionActive.value) startNewVideo()
-            },
-            onNotNewVideo = {
-                // False alarm: keep recording the same video (same id, the server keeps its state).
-                // Counting starts again from 0, so the next popup comes after another PROMPT_EVERY swipes
-                // (not at the next swipe, which made the popup appear on every swipe).
-                Log.d(TAG, "popup: 'I didn't change video'")
-                popupOpen = false
-                awaitingAnswer = null
-                d.endMs = 0
-                d.swipeDirection = null
-                d.detection = null
-                d.falseSwipes++
-                _stats.update { it.copy(falseSwipes = it.falseSwipes + 1) }
-                if (_sessionActive.value) {
-                    current = d
-                    ScreenCaptureService.startVideo(d.id)
-                } else {
-                    endVideo(d, UserAnswer.notRated("session_ended"))
-                }
-            },
-        )
+        // Pause the video first (a tap on it), then open the popup: the popup window would catch the tap.
+        VideoSwipeService.pauseFeed(pkg) { paused ->
+            // The session ended while the tap was running: undo the pause, no popup.
+            if (!_sessionActive.value || awaitingAnswer !== d) {
+                VideoSwipeService.resumeFeed()
+                return@pauseFeed
+            }
+            o.show(
+                watchedMs = watched,
+                appName = appName,
+                feedPaused = paused,
+                onAnswer = { answer ->
+                    Log.d(TAG, "popup answered (skipped=${answer.skipped})")
+                    VideoSwipeService.resumeFeed()
+                    popupOpen = false
+                    awaitingAnswer = null
+                    endVideo(d, answer)
+                    if (_sessionActive.value) startNewVideo()
+                },
+                onNotNewVideo = {
+                    // False alarm: keep recording the same video (same id, the server keeps its state).
+                    // Counting starts again from 0, so the next popup comes after another PROMPT_EVERY swipes
+                    // (not at the next swipe, which made the popup appear on every swipe).
+                    Log.d(TAG, "popup: 'I didn't change video'")
+                    VideoSwipeService.resumeFeed()
+                    popupOpen = false
+                    awaitingAnswer = null
+                    d.endMs = 0
+                    d.swipeDirection = null
+                    d.detection = null
+                    d.falseSwipes++
+                    _stats.update { it.copy(falseSwipes = it.falseSwipes + 1) }
+                    if (_sessionActive.value) {
+                        current = d
+                        ScreenCaptureService.startVideo(d.id)
+                    } else {
+                        endVideo(d, UserAnswer.notRated("session_ended"))
+                    }
+                },
+            )
+        }
     }
 
     private fun endVideo(d: VideoDraft, answer: UserAnswer) {

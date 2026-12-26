@@ -11,10 +11,12 @@ import android.util.Log
 /**
  * Silences the feed while the rating popup is open, and gives it back afterwards.
  *
- * 1. Pause: takes transient audio focus. Apps that follow Android's rules pause on that and resume when
- *    the focus is given back. (TikTok ignores it, see the log "feed kept playing".)
- * 2. Mute: if media is still playing shortly after, the media stream is muted. Some phones silently
- *    ignore an app's mute request, so the result is checked:
+ * The video itself is paused with a tap by [VideoSwipeService.pauseFeed]; this class is the fallback.
+ * 1. Audio focus: taken transiently. Apps that follow Android's rules pause on that and resume when
+ *    the focus is given back. (TikTok ignores it.)
+ * 2. Mute (only if the tap pause failed): the media stream is muted. This doesn't rely on
+ *    AudioManager.isMusicActive, which reports false while TikTok plays on some Samsung phones. Some
+ *    phones silently ignore an app's mute request, so the result is checked:
  * 3. Volume 0: if the stream still isn't muted, the media volume is set to 0 and the previous volume is
  *    restored afterwards (only if nobody changed the volume in between). The volume to restore is also
  *    saved, so it comes back when the next session starts if the app was killed with the popup open.
@@ -54,8 +56,8 @@ class FeedAudioHold(context: Context) {
 
     private val muteIfStillPlaying = Runnable {
         if (request == null) return@Runnable
-        if (!am.isMusicActive || silent()) {
-            Log.d(TAG, "feed paused or already silent")
+        if (silent()) {
+            Log.d(TAG, "media volume already silent")
             return@Runnable
         }
         runCatching { am.adjustStreamVolume(STREAM, AudioManager.ADJUST_MUTE, 0) }
@@ -81,7 +83,8 @@ class FeedAudioHold(context: Context) {
         }
     }
 
-    fun hold() {
+    /** [mute] = also mute the media stream (when the video couldn't be paused). */
+    fun hold(mute: Boolean = true) {
         if (request != null) return
         val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(
@@ -95,8 +98,8 @@ class FeedAudioHold(context: Context) {
             .build()
         request = r
         val granted = runCatching { am.requestAudioFocus(r) }.getOrNull() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        Log.d(TAG, "audio focus ${if (granted) "granted" else "denied"}")
-        handler.postDelayed(muteIfStillPlaying, if (granted) PAUSE_GRACE_MS else 0L)
+        Log.d(TAG, "audio focus ${if (granted) "granted" else "denied"}, mute fallback: $mute")
+        if (mute) handler.postDelayed(muteIfStillPlaying, if (granted) PAUSE_GRACE_MS else 0L)
     }
 
     fun release() {

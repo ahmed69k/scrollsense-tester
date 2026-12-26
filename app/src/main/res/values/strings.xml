@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">ScrollSense Tester</string>
     <string name="swipe_service_label">ScrollSense Tester – video detection</string>
-    <string name="swipe_service_description">Notices when you swipe to the next video during a ScrollSense Tester session, so the app can ask you how you would categorise the video you just watched. It only looks at scroll movements, not at what you type, and does nothing while no session is running.</string>
+    <string name="swipe_service_description">Notices when you swipe to the next video during a ScrollSense Tester session, so the app can ask you how you would categorise the video you just watched. While the question is on screen, it taps the video once to pause it and once more to let it play again (livestreams are muted instead, not tapped). It only looks at scroll movements and the LIVE label in TikTok, Instagram, YouTube and Facebook, not at what you type, and does nothing while no session is running.</string>
 </resources>

@@ -43,8 +43,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         // Same classifier server as ScrollSense (util/server/server.py on Cloud Run).
-        private const val SERVER_URL = "https://screencat-server-425814228803.europe-west1.run.app"
-        private const val API_KEY = "pick-a-secret"
+        // Also used by ResumeActivity (resuming from the unlock popup).
+        const val SERVER_URL = "https://screencat-server-425814228803.europe-west1.run.app"
+        const val API_KEY = "pick-a-secret"
     }
 
     /** Permission state, refreshed in onResume (the user grants most of them in system Settings). */
@@ -123,6 +124,14 @@ class MainActivity : ComponentActivity() {
         hasOverlay.value = Settings.canDrawOverlays(this)
         hasSwipeService.value = VideoSwipeService.isEnabled(this)
         hasUsageAccess.value = ForegroundAppDetector.hasUsageAccess(this)
+        // Fixed in Settings? Clears the permission alert (and keeps the 5-min check running in the study).
+        PermissionWatch.appScreenVisible = true
+        PermissionWatch.check(this)
+    }
+
+    override fun onPause() {
+        PermissionWatch.appScreenVisible = false
+        super.onPause()
     }
 
     private fun signOut() {
@@ -146,7 +155,9 @@ class MainActivity : ComponentActivity() {
     private fun startRecording() {
         if (StudyPeriod.isOver()) return
         StudyPeriod.begin()
+        StudyResume.cancelReminder(this)
         TesterController.startSession(this, SERVER_URL, API_KEY)
+        PermissionWatch.check(this)   // starts the 5-min permission check for the study
     }
 
     /** Hidden dev stop (5 taps on the countdown): ends recording and forgets the study, no feedback. */
@@ -244,17 +255,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Text(
-                    "How it works: start the study once; it runs for 5 days. Use TikTok, Instagram, YouTube or Facebook as " +
-                        "usual. If screen sharing stops (for example when the phone locks), open this app and tap " +
-                        "Resume. Every " +
-                        "${TesterController.PROMPT_EVERY} videos, when you swipe on, a popup asks how you feel at " +
-                        "the moment (two 1–9 scales), then what kind of video the last one was. Pick every category that fits " +
-                        "(the best fit first). If the popup appears although you didn't change video, tap " +
-                        "\"I didn't change video\".",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                BrandCard {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FeatureHeader("📋", "How it works", MaterialTheme.colorScheme.primary)
+                        listOf(
+                            "Start the study once. It runs for 5 days.",
+                            "Use TikTok, Instagram, YouTube or Facebook as you normally would.",
+                            "If screen sharing stops (for example when the phone locks), open this app and tap Resume.",
+                            "Now and then, a popup asks how you feel and what the last video was about.",
+                            "Pick every category that fits, the best fit first.",
+                            "If a popup appears but you didn't change video, tap \"I didn't change video\".",
+                        ).forEach { Bullet(it) }
+                    }
+                }
             }
         }
     }
@@ -361,6 +374,26 @@ class MainActivity : ComponentActivity() {
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
             content = content
         )
+    }
+
+    /** One line of the "How it works" list: a small brand-coloured dot, then the text. */
+    @Composable
+    private fun Bullet(text: String) {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(
+                Modifier
+                    .padding(top = 7.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 
     @Composable

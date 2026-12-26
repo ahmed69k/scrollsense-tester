@@ -11,6 +11,8 @@
     <!-- Mutes the feed while the rating popup is open (normal permission, granted at install). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions"/>
+    <!-- Restarts the 5-minute permission check after a reboot (see PermissionWatch). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 
     <!-- HOME: find the launcher(s) so the home screen is never treated as content.
          LAUNCHER: read the real names of the apps being watched (e.g. "TikTok"). -->
@@ -47,6 +49,33 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Popup on unlock to resume screen sharing (Android stops it when the phone locks).
+             Own task, so it opens over whatever app is on screen without bringing the main screen. -->
+        <activity
+            android:name=".ResumeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.example.scrollsensetester.resume"
+            android:theme="@style/Theme.ScrollSenseTester.Popup" />
+
+        <!-- "Finish the setup" popup when a permission is off during the study (see PermissionWatch). -->
+        <activity
+            android:name=".SetupActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.example.scrollsensetester.setup"
+            android:theme="@style/Theme.ScrollSenseTester.Popup" />
+
+        <!-- Permission alert alarm + re-scheduling after reboot / update (system broadcasts only). -->
+        <receiver android:name=".PermissionWatchReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service android:name=".ScreenCaptureService" android:exported="false"
             android:foregroundServiceType="mediaProjection"/>

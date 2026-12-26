@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Scroll events only. canRetrieveWindowContent is needed to read the size of the view that
-     scrolled (a full-screen feed vs. a comment list); no text is read. -->
+     scrolled (a full-screen feed vs. a comment list); no text is read. canPerformGestures lets the
+     service tap the video once to pause it while the rating popup is open, and once more to resume. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeViewScrolled"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault"
     android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
     android:description="@string/swipe_service_description"
     android:notificationTimeout="50" />
